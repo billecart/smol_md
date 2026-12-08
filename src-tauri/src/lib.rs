@@ -667,7 +667,7 @@ fn save_image_file_blocking(
         .map_err(|error| format!("Could not read pasted image: {error}"))?;
     let folder = parent.join(&folder_name);
     fs::create_dir_all(&folder)
-        .map_err(|error| format!("Could not create {folder_name}: {error}"))?;
+        .map_err(|error| save_error(&format!("Could not create {folder_name}"), error))?;
 
     let requested_path = Path::new(&requested);
     let base = requested_path
@@ -723,6 +723,19 @@ fn existing_file_has_content(path: &Path) -> Result<bool, String> {
     Ok(metadata.len() > 0)
 }
 
+// The system refused to create or replace files in the folder, as macOS does
+// for a document opened straight from a Messages attachment. The frontend
+// matches this exact text to offer Save As (see utils/saveSafety.ts).
+const SAVE_BLOCKED: &str = "smol_md isn't allowed to save in this folder.";
+
+fn save_error(context: &str, error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        SAVE_BLOCKED.to_string()
+    } else {
+        format!("{context}: {error}")
+    }
+}
+
 fn write_file_durably(path: &Path, contents: &[u8]) -> Result<(), String> {
     // Save into the file a symlink points at, rather than replacing the link
     // itself with a regular file and leaving the real file unchanged.
@@ -740,7 +753,7 @@ fn write_file_durably(path: &Path, contents: &[u8]) -> Result<(), String> {
         .and_then(|()| match existing_permissions {
             // Otherwise a private 0600 note comes back readable by everyone.
             Some(permissions) => fs::set_permissions(&temporary_path, permissions)
-                .map_err(|error| format!("Could not prepare temporary save file: {error}")),
+                .map_err(|error| save_error("Could not prepare temporary save file", error)),
             None => Ok(()),
         })
         .and_then(|()| replace_file_with_temporary(path, &temporary_path));
@@ -757,7 +770,7 @@ fn write_temporary_file(path: &Path, contents: &[u8]) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("Could not prepare temporary save file: {error}"))?;
+        .map_err(|error| save_error("Could not prepare temporary save file", error))?;
 
     file.write_all(contents)
         .and_then(|()| file.sync_all())
@@ -779,7 +792,7 @@ fn replace_file_with_temporary(path: &Path, temporary_path: &Path) -> Result<(),
                 attempts_left -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            Err(error) => return Err(format!("Could not finish save: {error}")),
+            Err(error) => return Err(save_error("Could not finish save", error)),
         }
     }
 }
@@ -1497,6 +1510,24 @@ mod tests {
         write_markdown_file_blocking(path.display().to_string(), "updated".to_string()).unwrap();
 
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_a_folder_that_refuses_saving() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = unique_test_dir("save-blocked");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.md");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = write_markdown_file_blocking(path.display().to_string(), "new".into());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(result, Err(SAVE_BLOCKED.to_string()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
         let _ = fs::remove_dir_all(dir);
     }
 

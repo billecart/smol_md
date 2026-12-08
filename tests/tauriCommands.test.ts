@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "./testHarness";
+import { SAVE_BLOCKED_MESSAGE } from "../src/utils/saveSafety";
 
 // Both files are read from the repo root; the test runner is always invoked
 // from there (see scripts/run-tests.mjs, which uses process.cwd() the same way).
@@ -59,4 +60,9 @@ test("every allowed command is actually registered", () => {
   );
 
   assert.deepEqual(missing, []);
+});
+
+// The Save As offer depends on both sides spelling this the same way.
+test("the save-blocked message matches between Rust and the frontend", () => {
+  assert.ok(lib.includes(`const SAVE_BLOCKED: &str = "${SAVE_BLOCKED_MESSAGE}";`));
 });
