@@ -61,7 +61,7 @@ import {
 import { applyPendingMarkdown, isSameFileText, toFileText } from "./utils/documentModel";
 import { getDirectory, pickDefaultDirectory } from "./utils/filePaths";
 import { inlineLocalImages, prepareImagesForSave } from "./services/imageService";
-import { isUnsafeEmptyOverwrite } from "./utils/saveSafety";
+import { isSaveBlockedError, isUnsafeEmptyOverwrite } from "./utils/saveSafety";
 import {
   LATEST_RELEASE_PAGE_URL,
   saveDismissedUpdateVersion,
@@ -572,7 +572,28 @@ function App() {
       markSaved(savedMarkdown, filePath);
       setMessage("Saved");
     } catch (error) {
-      reportProblem(getErrorMessage(error));
+      const problem = getErrorMessage(error);
+
+      if (!isSaveBlockedError(problem)) {
+        reportProblem(problem);
+        return;
+      }
+
+      const saveElsewhere = await confirm(
+        `${problem} This happens with files opened straight from Messages. Save ${fileName} somewhere else?`,
+        {
+          title: "Can't save here",
+          kind: "warning",
+          okLabel: "Save As…",
+          cancelLabel: "Cancel",
+        },
+      );
+
+      if (saveElsewhere) {
+        await handleSaveAs();
+      } else {
+        reportProblem(problem);
+      }
     }
   }, [
     filePath,
